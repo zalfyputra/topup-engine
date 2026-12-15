@@ -13,6 +13,7 @@ import (
 
 	"github.com/zalfyputra/outpost/internal/db"
 	"github.com/zalfyputra/outpost/internal/order"
+	"github.com/zalfyputra/outpost/internal/payment"
 )
 
 func main() {
@@ -30,6 +31,10 @@ func run() error {
 	if url == "" {
 		return errors.New("DATABASE_URL is required")
 	}
+	secret := os.Getenv("PROCESSOR_WEBHOOK_SECRET")
+	if secret == "" {
+		return errors.New("PROCESSOR_WEBHOOK_SECRET is required")
+	}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -43,6 +48,7 @@ func run() error {
 
 	mux := http.NewServeMux()
 	order.NewAPI(pool).Register(mux)
+	mux.Handle("POST /webhooks/payment", payment.NewWebhook(pool, []byte(secret), time.Now))
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           mux,
