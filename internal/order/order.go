@@ -10,7 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
+
+// meter is looked up per call so instruments bind to the provider installed by telemetry.Setup.
+func meter() metric.Meter { return otel.Meter("github.com/zalfyputra/outpost/internal/order") }
 
 type Status string
 
@@ -82,6 +88,11 @@ func Create(ctx context.Context, q DBTX, productID, playerID string) (Order, err
 	if errors.Is(err, ErrNotFound) {
 		return Order{}, ErrUnknownProduct
 	}
+	if err == nil {
+		// Counted even if the caller's tx later rolls back; acceptable for a rate metric.
+		c, _ := meter().Int64Counter("orders_created_total")
+		c.Add(ctx, 1)
+	}
 	return o, err
 }
 
@@ -126,6 +137,9 @@ func Transition(ctx context.Context, q DBTX, id string, from, to Status) error {
 	if tag.RowsAffected() == 0 {
 		return ErrStaleTransition
 	}
+	// Counted even if the caller's tx later rolls back; acceptable for a rate metric.
+	c, _ := meter().Int64Counter("order_transitions_total")
+	c.Add(ctx, 1, metric.WithAttributes(attribute.String("from", string(from)), attribute.String("to", string(to))))
 	return nil
 }
 

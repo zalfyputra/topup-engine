@@ -11,9 +11,13 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/zalfyputra/outpost/internal/db"
 	"github.com/zalfyputra/outpost/internal/order"
 	"github.com/zalfyputra/outpost/internal/payment"
+	"github.com/zalfyputra/outpost/internal/telemetry"
 )
 
 func main() {
@@ -26,6 +30,19 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+
+	shutdownTelemetry, metrics, logger, err := telemetry.Setup(ctx, "api")
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(logger)
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTelemetry(sctx); err != nil {
+			slog.Error("telemetry shutdown", "err", err)
+		}
+	}()
 
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -49,9 +66,13 @@ func run() error {
 	mux := http.NewServeMux()
 	order.NewAPI(pool).Register(mux)
 	mux.Handle("POST /webhooks/payment", payment.NewWebhook(pool, []byte(secret), time.Now))
+	mux.Handle("GET /metrics", metrics)
 	srv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           mux,
+		Addr: ":" + port,
+		// Spans only (otelhttp metrics would add series beyond the documented set); scrapes are not traced.
+		Handler: otelhttp.NewHandler(telemetry.RedactQuery(mux), "api",
+			otelhttp.WithMeterProvider(noop.NewMeterProvider()),
+			otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/metrics" })),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

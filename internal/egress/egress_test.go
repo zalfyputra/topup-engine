@@ -13,6 +13,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/zalfyputra/outpost/internal/telemetry"
 )
 
 func testConfig() Config {
@@ -274,5 +280,114 @@ func TestErrorsContainNoQuery(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "qsecret") || strings.Contains(err.Error(), "qsecret") {
 		t.Fatalf("query leaked: log=%s err=%v", buf.String(), err)
+	}
+}
+
+func scrape(t *testing.T, h http.Handler) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	return rec.Body.String()
+}
+
+func setupTelemetry(t *testing.T) http.Handler {
+	t.Helper()
+	shutdown, metrics, _, err := telemetry.Setup(context.Background(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { shutdown(context.Background()) })
+	return metrics
+}
+
+func TestEgressMetricsRecorded(t *testing.T) {
+	metrics := setupTelemetry(t)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+
+	resp, err := newClient(testConfig()).Do(post(t, srv.URL, "{}", "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	out := scrape(t, metrics)
+	for _, want := range []string{
+		`egress_requests_total{provider="test",status="503"} 1`,
+		`egress_requests_total{provider="test",status="200"} 1`,
+		`egress_request_duration_seconds_count{provider="test"} 2`,
+		`egress_circuit_state{provider="test"} 0`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestEgressMetricsCircuitOpen(t *testing.T) {
+	metrics := setupTelemetry(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	cfg := testConfig()
+	cfg.BreakerFailures = 1
+	cfg.MaxRetries = 0
+	c := newClient(cfg)
+	resp, err := c.Do(post(t, srv.URL, "{}", "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, err := c.Do(post(t, srv.URL, "{}", "k")); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("err = %v, want ErrCircuitOpen", err)
+	}
+	cfg.Provider = "test2" // a second "test" client would reset its circuit gauge to 0
+	if _, err := newClient(cfg).Do(post(t, "http://127.0.0.1:1", "{}", "k")); err == nil {
+		t.Fatal("want transport error")
+	}
+
+	out := scrape(t, metrics)
+	for _, want := range []string{
+		`egress_requests_total{provider="test",status="500"} 1`,
+		`egress_requests_total{provider="test",status="circuit_open"} 1`,
+		`egress_requests_total{provider="test2",status="error"} 1`,
+		`egress_circuit_state{provider="test"} 2`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestSpansOmitQueryString(t *testing.T) {
+	setupTelemetry(t)
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	otel.SetTracerProvider(tp)
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+
+	resp, err := newClient(testConfig()).Do(post(t, srv.URL+"/charge?token=qsecret", "{}", "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	spans := exp.GetSpans()
+	if len(spans) == 0 {
+		t.Fatal("no spans exported")
+	}
+	for _, s := range spans {
+		for _, a := range s.Attributes {
+			if strings.Contains(a.Value.Emit(), "qsecret") {
+				t.Errorf("span %q attribute %s leaks query: %s", s.Name, a.Key, a.Value.Emit())
+			}
+		}
 	}
 }

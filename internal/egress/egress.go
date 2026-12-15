@@ -15,6 +15,13 @@ import (
 	"time"
 
 	"github.com/sony/gobreaker/v2"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/time/rate"
 )
 
@@ -53,13 +60,30 @@ type Client struct {
 	http    *http.Client
 	limiter *rate.Limiter
 	breaker *gobreaker.CircuitBreaker[*http.Response]
+
+	provider metric.MeasurementOption
+	requests metric.Int64Counter
+	duration metric.Float64Histogram
 }
 
 func New(cfg Config, logger *slog.Logger) *Client {
+	// Instruments come from the global provider at construction, so a
+	// telemetry.Setup that runs earlier is honoured.
+	meter := otel.Meter("github.com/zalfyputra/outpost/internal/egress")
+	requests, _ := meter.Int64Counter("egress_requests_total")
+	duration, _ := meter.Float64Histogram("egress_request_duration_seconds", metric.WithUnit("s"))
+	circuit, _ := meter.Int64Gauge("egress_circuit_state", metric.WithDescription("0 closed, 1 half-open, 2 open"))
+	provider := metric.WithAttributeSet(attribute.NewSet(attribute.String("provider", cfg.Provider)))
+	circuit.Record(context.Background(), 0, provider)
+
 	return &Client{
-		cfg:     cfg,
-		log:     logger,
-		http:    &http.Client{},
+		cfg:      cfg,
+		log:      logger,
+		provider: provider,
+		requests: requests,
+		duration: duration,
+		// Only spans and propagation; HTTP metrics would add series beyond the egress_* set.
+		http:    &http.Client{Transport: otelhttp.NewTransport(redactSpanURL{http.DefaultTransport}, otelhttp.WithMeterProvider(noop.NewMeterProvider()))},
 		limiter: rate.NewLimiter(rate.Limit(cfg.RPS), cfg.Burst),
 		breaker: gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
 			Name:        cfg.Provider,
@@ -68,6 +92,10 @@ func New(cfg Config, logger *slog.Logger) *Client {
 			ReadyToTrip: func(c gobreaker.Counts) bool { return c.ConsecutiveFailures >= cfg.BreakerFailures },
 			// The caller giving up says nothing about the provider's health.
 			IsExcluded: func(err error) bool { return errors.Is(err, context.Canceled) },
+			// gobreaker.State values are 0 closed, 1 half-open, 2 open.
+			OnStateChange: func(_ string, _, to gobreaker.State) {
+				circuit.Record(context.Background(), int64(to), provider)
+			},
 		}),
 	}
 }
@@ -130,9 +158,7 @@ func (c *Client) attempt(req *http.Request, attempt int) (*http.Response, error)
 		// url.Error embeds the full URL; drop the query so tokens never reach logs or callers.
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			u := *req.URL
-			u.RawQuery, u.Fragment, u.User = "", "", nil
-			ue.URL = u.String()
+			ue.URL = redactedURL(req.URL)
 		}
 		if err == nil && resp.StatusCode >= 500 {
 			return resp, errServerStatus
@@ -146,21 +172,28 @@ func (c *Client) attempt(req *http.Request, attempt int) (*http.Response, error)
 		err = ErrCircuitOpen
 	}
 
-	status, errMsg := 0, ""
+	status, errMsg, label := 0, "", "error"
 	if resp != nil {
 		status = resp.StatusCode
+		label = strconv.Itoa(status)
 	}
 	if err != nil {
 		errMsg = err.Error()
 	}
-	c.log.Info("egress request",
+	if errors.Is(err, ErrCircuitOpen) {
+		label = "circuit_open"
+	}
+	elapsed := time.Since(start)
+	c.requests.Add(ctx, 1, c.provider, metric.WithAttributes(attribute.String("status", label)))
+	c.duration.Record(ctx, elapsed.Seconds(), c.provider)
+	c.log.InfoContext(ctx, "egress request",
 		"provider", c.cfg.Provider,
 		"method", req.Method,
 		"host", req.URL.Host,
 		"path", req.URL.Path,
 		"status", status,
 		"attempt", attempt+1,
-		"duration_ms", time.Since(start).Milliseconds(),
+		"duration_ms", elapsed.Milliseconds(),
 		"error", errMsg,
 	)
 
@@ -205,6 +238,22 @@ func retryStatus(code int) bool {
 		return true
 	}
 	return false
+}
+
+// redactedURL drops query, fragment and userinfo so tokens never reach logs, callers or spans.
+func redactedURL(u *url.URL) string {
+	c := *u
+	c.RawQuery, c.Fragment, c.User = "", "", nil
+	return c.String()
+}
+
+// redactSpanURL runs inside otelhttp's span and overwrites its url.full,
+// which otelhttp records with the query string.
+type redactSpanURL struct{ next http.RoundTripper }
+
+func (t redactSpanURL) RoundTrip(r *http.Request) (*http.Response, error) {
+	trace.SpanFromContext(r.Context()).SetAttributes(semconv.URLFull(redactedURL(r.URL)))
+	return t.next.RoundTrip(r)
 }
 
 func discard(resp *http.Response) {

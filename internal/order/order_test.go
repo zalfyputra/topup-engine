@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zalfyputra/outpost/internal/db/dbtest"
+	"github.com/zalfyputra/outpost/internal/telemetry"
 )
 
 func TestCreateCopiesPriceFromProduct(t *testing.T) {
@@ -154,5 +156,31 @@ func TestMalformedIDKeepsTxUsable(t *testing.T) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOrderMetrics(t *testing.T) {
+	shutdown, metrics, _, err := telemetry.Setup(context.Background(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shutdown(context.Background())
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	o, err := Create(ctx, pool, "starlight-60-gems", "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Transition(ctx, pool, o.ID, Pending, Paid); err != nil {
+		t.Fatal(err)
+	}
+	Transition(ctx, pool, o.ID, Pending, Paid) // stale: not counted
+
+	rec := httptest.NewRecorder()
+	metrics.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	for _, want := range []string{"orders_created_total 1\n", `order_transitions_total{from="pending",to="paid"} 1` + "\n"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, rec.Body.String())
+		}
 	}
 }

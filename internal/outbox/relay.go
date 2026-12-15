@@ -2,12 +2,19 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Handler func(ctx context.Context, e Event) error
@@ -31,10 +38,12 @@ type Relay struct {
 	pool     *pgxpool.Pool
 	cfg      Config
 	handlers map[string]Handler
+	dead     metric.Int64Counter
 }
 
 func NewRelay(pool *pgxpool.Pool, cfg Config, handlers map[string]Handler) *Relay {
-	return &Relay{pool: pool, cfg: cfg, handlers: handlers}
+	dead, _ := otel.Meter(scopeName).Int64Counter("outbox_dead_total")
+	return &Relay{pool: pool, cfg: cfg, handlers: handlers, dead: dead}
 }
 
 // Run ticks until ctx is done, polling only when the last batch was not full.
@@ -93,8 +102,21 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 	return len(events), nil
 }
 
+// dispatch runs one event in its own span, a child of the trace stored in
+// the payload's "_trace" (or a root span when there is none).
 func (r *Relay) dispatch(ctx context.Context, e Event) error {
+	var meta struct {
+		Trace string `json:"_trace"`
+	}
+	_ = json.Unmarshal(e.Payload, &meta) // not an object or no _trace: root span
+	ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{"traceparent": meta.Trace})
+	ctx, span := otel.Tracer(scopeName).Start(ctx, "outbox "+e.Type, trace.WithSpanKind(trace.SpanKindConsumer))
+	defer span.End()
+
 	herr := r.handle(ctx, e)
+	if herr != nil {
+		span.SetStatus(codes.Error, herr.Error())
+	}
 	if herr != nil && ctx.Err() != nil {
 		return ctx.Err() // shutdown, not a handler failure: keep the attempt unrecorded
 	}
@@ -107,8 +129,12 @@ func (r *Relay) dispatch(ctx context.Context, e Event) error {
 		_, err = r.pool.Exec(fctx, `UPDATE outbox SET processed_at = now(), locked_until = NULL
 			WHERE id = $1 AND attempts = $2`, e.ID, e.Attempts)
 	case e.Final:
-		_, err = r.pool.Exec(fctx, `UPDATE outbox SET dead_at = now(), locked_until = NULL, last_error = $3
+		var tag pgconn.CommandTag
+		tag, err = r.pool.Exec(fctx, `UPDATE outbox SET dead_at = now(), locked_until = NULL, last_error = $3
 			WHERE id = $1 AND attempts = $2`, e.ID, e.Attempts, herr.Error())
+		if tag.RowsAffected() == 1 {
+			r.dead.Add(fctx, 1)
+		}
 		slog.ErrorContext(ctx, "outbox event dead", "type", e.Type, "id", e.ID, "attempts", e.Attempts, "err", herr)
 	default:
 		_, err = r.pool.Exec(fctx, `UPDATE outbox SET next_attempt_at = now() + $3::bigint * interval '1 microsecond',

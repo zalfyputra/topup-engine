@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/zalfyputra/outpost/internal/db"
 	"github.com/zalfyputra/outpost/internal/egress"
@@ -16,6 +18,7 @@ import (
 	"github.com/zalfyputra/outpost/internal/outbox"
 	"github.com/zalfyputra/outpost/internal/payment"
 	"github.com/zalfyputra/outpost/internal/supplier"
+	"github.com/zalfyputra/outpost/internal/telemetry"
 )
 
 func main() {
@@ -29,13 +32,25 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	shutdownTelemetry, metrics, logger, err := telemetry.Setup(ctx, "worker")
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(logger)
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTelemetry(sctx); err != nil {
+			slog.Error("telemetry shutdown", "err", err)
+		}
+	}()
+
 	env := map[string]string{}
 	for _, k := range []string{"DATABASE_URL", "PROCESSOR_URL", "SUPPLIER_URL"} {
 		if env[k] = os.Getenv(k); env[k] == "" {
 			return fmt.Errorf("%s is required", k)
 		}
 	}
-	// Task 10 serves /metrics on this port.
 	metricsPort := os.Getenv("METRICS_PORT")
 	if metricsPort == "" {
 		metricsPort = "9091"
@@ -46,8 +61,24 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	if err := outbox.RegisterMetrics(pool); err != nil {
+		return err
+	}
 
-	logger := slog.Default()
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", metrics)
+	msrv := &http.Server{Addr: ":" + metricsPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := msrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("metrics server", "err", err)
+		}
+	}()
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		msrv.Shutdown(sctx)
+	}()
+
 	proc := payment.NewClient(env["PROCESSOR_URL"], egress.New(egress.Defaults("processor"), logger))
 	sup := supplier.NewClient(env["SUPPLIER_URL"], egress.New(egress.Defaults("supplier"), logger))
 	handlers := map[string]outbox.Handler{
