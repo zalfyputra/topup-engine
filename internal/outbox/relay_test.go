@@ -309,3 +309,34 @@ func TestPanickingHandlerRecovered(t *testing.T) {
 		t.Fatalf("dead=%v lastErr=%q", dead, lastErr)
 	}
 }
+
+func TestRunFinishesInFlightBatchOnCancel(t *testing.T) {
+	pool := dbtest.New(t)
+	write(t, pool, 1)
+	cfg := outbox.DefaultConfig
+	cfg.PollInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	r := outbox.NewRelay(pool, cfg, map[string]outbox.Handler{
+		"order.created": func(hctx context.Context, e outbox.Event) error {
+			close(started)
+			<-ctx.Done() // shutdown arrives mid-handler
+			time.Sleep(20 * time.Millisecond)
+			return hctx.Err() // the handler's own ctx is not cancelled by shutdown
+		},
+	})
+	errc := make(chan error, 1)
+	go func() { errc <- r.Run(ctx) }()
+	<-started
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run err = %v, want context.Canceled", err)
+	}
+	var processed bool
+	if err := pool.QueryRow(context.Background(), `SELECT processed_at IS NOT NULL FROM outbox`).Scan(&processed); err != nil {
+		t.Fatal(err)
+	}
+	if !processed {
+		t.Fatal("in-flight event not marked processed")
+	}
+}

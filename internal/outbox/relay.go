@@ -38,10 +38,12 @@ func NewRelay(pool *pgxpool.Pool, cfg Config, handlers map[string]Handler) *Rela
 }
 
 // Run ticks until ctx is done, polling only when the last batch was not full.
+// A cancel lets the in-flight batch finish (each handler is still bounded by
+// Lease), then Run returns ctx.Err().
 func (r *Relay) Run(ctx context.Context) error {
 	for {
-		n, err := r.Tick(ctx)
-		if err != nil && ctx.Err() == nil {
+		n, err := r.Tick(context.WithoutCancel(ctx))
+		if err != nil {
 			slog.ErrorContext(ctx, "outbox tick failed", "err", err)
 		}
 		if n < r.cfg.BatchSize {
