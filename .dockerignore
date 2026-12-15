@@ -1,0 +1,6 @@
+.git
+.env
+bin
+docs
+.superpowers
+deploy
