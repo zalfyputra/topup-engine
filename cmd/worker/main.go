@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -56,6 +57,11 @@ func run() error {
 		metricsPort = "9091"
 	}
 
+	relayCfg, err := relayConfig()
+	if err != nil {
+		return err
+	}
+
 	pool, err := db.Open(ctx, env["DATABASE_URL"])
 	if err != nil {
 		return err
@@ -91,12 +97,33 @@ func run() error {
 	}
 
 	slog.Info("worker started", "metrics_port", metricsPort)
-	err = outbox.NewRelay(pool, outbox.DefaultConfig, handlers).Run(ctx)
+	err = outbox.NewRelay(pool, relayCfg, handlers).Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		slog.Info("worker stopped")
 		return nil
 	}
 	return err
+}
+
+// relayConfig is outbox.DefaultConfig with OUTBOX_MAX_ATTEMPTS and
+// OUTBOX_BASE_BACKOFF applied when set.
+func relayConfig() (outbox.Config, error) {
+	cfg := outbox.DefaultConfig
+	if s := os.Getenv("OUTBOX_MAX_ATTEMPTS"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			return cfg, fmt.Errorf("OUTBOX_MAX_ATTEMPTS must be a positive integer, got %q", s)
+		}
+		cfg.MaxAttempts = n
+	}
+	if s := os.Getenv("OUTBOX_BASE_BACKOFF"); s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil || d <= 0 {
+			return cfg, fmt.Errorf("OUTBOX_BASE_BACKOFF must be a positive duration, got %q", s)
+		}
+		cfg.BaseBackoff = d
+	}
+	return cfg, nil
 }
 
 // noop acknowledges events nobody consumes yet; they exist for future consumers.

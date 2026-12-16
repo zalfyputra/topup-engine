@@ -56,8 +56,8 @@ func postAdmin(f *Faults, body string) *httptest.ResponseRecorder {
 }
 
 func TestAdminFaultsUpdates(t *testing.T) {
-	f := &Faults{ErrorRate: 0.1, LatencyMs: 7}
-	rec := postAdmin(f, `{"error_rate":0.5}`)
+	f := &Faults{ErrorRate: 0.1, LatencyMs: 7, SuccessRate: 0.9}
+	rec := postAdmin(f, `{"error_rate":0.5,"duplicate_rate":1}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -65,11 +65,14 @@ func TestAdminFaultsUpdates(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]float64{"error_rate": 0.5, "slow_rate": 0, "latency_ms": 7, "slow_ms": 0}
+	want := map[string]float64{"error_rate": 0.5, "slow_rate": 0, "latency_ms": 7, "slow_ms": 0, "success_rate": 0.9, "duplicate_rate": 1}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("%s = %v, want %v (body %s)", k, got[k], v, rec.Body)
 		}
+	}
+	if s, d := f.Outcomes(); s != 0.9 || d != 1 {
+		t.Errorf("Outcomes() = %v, %v, want 0.9, 1", s, d)
 	}
 	// Empty body reads current values.
 	if rec := postAdmin(f, ""); !strings.Contains(rec.Body.String(), `"error_rate":0.5`) {
@@ -79,7 +82,7 @@ func TestAdminFaultsUpdates(t *testing.T) {
 
 func TestAdminFaultsRejectsInvalid(t *testing.T) {
 	f := &Faults{ErrorRate: 0.1}
-	for _, body := range []string{`{"error_rate":1.5}`, `{"slow_rate":-0.1}`, `{"latency_ms":-1}`, `{"slow_ms":-1}`, `{bad`} {
+	for _, body := range []string{`{"error_rate":1.5}`, `{"slow_rate":-0.1}`, `{"latency_ms":-1}`, `{"slow_ms":-1}`, `{"success_rate":2}`, `{"duplicate_rate":-1}`, `{bad`} {
 		if rec := postAdmin(f, body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", body, rec.Code)
 		}

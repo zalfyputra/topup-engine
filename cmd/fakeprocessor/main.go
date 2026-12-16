@@ -76,6 +76,7 @@ type refund struct {
 type processor struct {
 	cfg    config
 	client *http.Client
+	faults *fakes.Faults // SuccessRate/DuplicateRate live here so admin can change them
 
 	mu       sync.Mutex
 	payments map[string]payment // by Idempotency-Key
@@ -84,14 +85,15 @@ type processor struct {
 }
 
 func newServer(cfg config) http.Handler {
+	faults := &fakes.Faults{ErrorRate: cfg.ErrorRate, SuccessRate: cfg.SuccessRate, DuplicateRate: cfg.DuplicateRate}
 	p := &processor{
 		cfg:      cfg,
+		faults:   faults,
 		client:   &http.Client{Timeout: 5 * time.Second},
 		payments: map[string]payment{},
 		byID:     map[string]payment{},
 		refunds:  map[string]refund{},
 	}
-	faults := &fakes.Faults{ErrorRate: cfg.ErrorRate}
 
 	api := http.NewServeMux()
 	api.HandleFunc("POST /payments", p.createPayment)
@@ -167,8 +169,9 @@ func (p *processor) createRefund(w http.ResponseWriter, r *http.Request) {
 // probability DuplicateRate, byte-identical including id and signature).
 func (p *processor) settle(pay payment) {
 	time.Sleep(p.cfg.PayDelay)
+	success, duplicate := p.faults.Outcomes()
 	typ := "payment.failed"
-	if mrand.Float64() < p.cfg.SuccessRate {
+	if mrand.Float64() < success {
 		typ = "payment.succeeded"
 	}
 	body, _ := json.Marshal(map[string]string{
@@ -178,7 +181,7 @@ func (p *processor) settle(pay payment) {
 	sig := fakes.Sign(p.cfg.WebhookSecret, ts, body)
 
 	p.deliver(pay.PaymentID, ts, sig, body)
-	if mrand.Float64() < p.cfg.DuplicateRate {
+	if mrand.Float64() < duplicate {
 		p.deliver(pay.PaymentID, ts, sig, body)
 	}
 }

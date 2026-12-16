@@ -188,3 +188,19 @@ func TestProcessorRefunds(t *testing.T) {
 		t.Errorf("missing key: status %d, want 400", s)
 	}
 }
+
+func TestProcessorAdminSetsOutcomes(t *testing.T) {
+	hook, ch := receiver(t, 0)
+	srv := httptest.NewServer(newServer(testConfig(hook.URL))) // SuccessRate 1, DuplicateRate 0
+	defer srv.Close()
+	if code, _ := post(t, srv.URL+"/admin/faults", "", `{"success_rate":0,"duplicate_rate":1}`); code != http.StatusOK {
+		t.Fatalf("admin status %d", code)
+	}
+	post(t, srv.URL+"/payments", "order:o1:payment", payBody)
+	var ev map[string]string
+	_ = json.Unmarshal(wait(t, ch).body, &ev)
+	if ev["type"] != "payment.failed" {
+		t.Fatalf("type %q, want payment.failed", ev["type"])
+	}
+	wait(t, ch) // duplicate
+}

@@ -1,0 +1,6 @@
+# Overlay for `make e2e`: fewer outbox attempts so a supplier outage refunds
+# within the e2e timeout. `make up` drops it and restores the defaults.
+services:
+  worker:
+    environment:
+      OUTBOX_MAX_ATTEMPTS: "3"
