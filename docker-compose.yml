@@ -44,7 +44,7 @@ services:
     deploy:
       replicas: 2
     # The relay finishes its in-flight batch on SIGTERM; worst case ~130s.
-    stop_grace_period: 150s
+    stop_grace_period: 270s
     depends_on:
       postgres: { condition: service_healthy }
 

@@ -25,7 +25,8 @@ What v1 leaves out, one line each.
 - Outbox delivers in-process only: publish to a broker (NATS/Kafka) for external consumers; document per-order ordering guarantees.
 - Outbox table grows forever: partition by month or delete processed rows after N days.
 - Dead events need a human: admin endpoint to list/retry dead events; alert on `outbox_dead_total`.
-- Worker shutdown waits for the in-flight batch: about 130s worst case against the fakes, but up to BatchSize × handler timeout (10 × 25s = 250s) against a provider that sends long `Retry-After`, beyond compose's 150s grace. Bound the batch's total time or raise the grace period.
+- Worker shutdown waits for the in-flight batch: up to BatchSize × handler timeout (10 × 25s = 250s) against a provider that sends long `Retry-After`. Compose's 270s grace covers it, but changing the batch size or lease means raising the grace too. Bound the batch's total time instead.
+- Webhook signature checking in `internal/payment` calls `fakes.Sign`, so production code imports the fakes package. Move `Sign` to its own small package.
 
 ## Operations
 
