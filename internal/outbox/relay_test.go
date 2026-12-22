@@ -340,3 +340,69 @@ func TestRunFinishesInFlightBatchOnCancel(t *testing.T) {
 		t.Fatal("in-flight event not marked processed")
 	}
 }
+
+// A slow first event must not let the second event's lease (taken at claim
+// time) expire while the second is being handled.
+func TestSlowEventDoesNotExpireLaterLeaseInBatch(t *testing.T) {
+	pool := dbtest.New(t)
+	write(t, pool, 2)
+	cfg := outbox.DefaultConfig
+	cfg.Lease = time.Second
+	other := outbox.NewRelay(pool, cfg, map[string]outbox.Handler{
+		"order.created": func(context.Context, outbox.Event) error { t.Error("second relay handled an event"); return nil },
+	})
+	calls, stolen := 0, -1
+	var budget time.Duration
+	r := outbox.NewRelay(pool, cfg, map[string]outbox.Handler{
+		"order.created": func(ctx context.Context, e outbox.Event) error {
+			calls++
+			if calls == 1 {
+				time.Sleep(1500 * time.Millisecond) // past the batch's original lease
+				return nil
+			}
+			dl, _ := ctx.Deadline()
+			budget = time.Until(dl)
+			stolen = tick(t, other) // the second replica polls mid-handler
+			return nil
+		},
+	})
+	if n := tick(t, r); n != 2 {
+		t.Fatalf("Tick = %d, want 2", n)
+	}
+	if calls != 2 || stolen != 0 {
+		t.Fatalf("calls=%d, second relay claimed %d, want 0", calls, stolen)
+	}
+	if budget <= 0 || budget >= cfg.Lease {
+		t.Fatalf("handler budget %v, want under the %v lease", budget, cfg.Lease)
+	}
+}
+
+// If another relay reclaimed a later event while an earlier one ran, the later one is skipped.
+func TestLostLeaseSkipsEvent(t *testing.T) {
+	pool := dbtest.New(t)
+	write(t, pool, 2)
+	var handled []int64
+	r := outbox.NewRelay(pool, outbox.DefaultConfig, map[string]outbox.Handler{
+		"order.created": func(ctx context.Context, e outbox.Event) error {
+			handled = append(handled, e.ID)
+			if len(handled) == 1 {
+				// Another relay reclaims the second row after its lease expired.
+				if _, err := pool.Exec(ctx, `UPDATE outbox SET attempts = attempts + 1 WHERE id <> $1`, e.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return nil
+		},
+	})
+	tick(t, r)
+	if len(handled) != 1 {
+		t.Fatalf("handled %v, want only the first event", handled)
+	}
+	var processed int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM outbox WHERE processed_at IS NOT NULL`).Scan(&processed); err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 {
+		t.Fatalf("processed = %d, want 1", processed)
+	}
+}

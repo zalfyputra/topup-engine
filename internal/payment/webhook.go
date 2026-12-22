@@ -52,9 +52,10 @@ func (h *webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var evt struct {
-		ID      string `json:"id"`
-		Type    string `json:"type"`
-		OrderID string `json:"order_id"`
+		ID        string `json:"id"`
+		Type      string `json:"type"`
+		OrderID   string `json:"order_id"`
+		PaymentID string `json:"payment_id"`
 	}
 	if err := json.Unmarshal(body, &evt); err != nil || evt.ID == "" || evt.Type == "" || evt.OrderID == "" {
 		writeError(w, http.StatusBadRequest, "invalid_json", "body must be JSON with id, type and order_id")
@@ -90,7 +91,16 @@ func (h *webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			return err
 		}
-		return transitionTx(ctx, tx, evt.OrderID, order.Pending, to, event)
+		if err := transitionTx(ctx, tx, evt.OrderID, order.Pending, to, event); err != nil {
+			return err
+		}
+		if to != order.Paid || evt.PaymentID == "" {
+			return nil
+		}
+		// Recovers a payment ID lost when the worker failed between CreatePayment and SetPayment.
+		_, err = tx.Exec(ctx, `UPDATE orders SET payment_id = $2, updated_at = now()
+			WHERE id = $1 AND status = 'paid' AND payment_id IS NULL`, evt.OrderID, evt.PaymentID)
+		return err
 	})
 	if err != nil {
 		log.ErrorContext(ctx, "webhook failed", "err", err)

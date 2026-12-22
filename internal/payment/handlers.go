@@ -11,15 +11,16 @@ import (
 	"github.com/zalfyputra/outpost/internal/outbox"
 )
 
-// OrderCreatedHandler opens a payment for a pending order. A permanent
-// provider error, or any error on the final attempt, fails the order.
+// OrderCreatedHandler opens a payment for a pending order, or for a paid order
+// whose payment ID was never saved. A permanent provider error, or any error
+// on the final attempt, fails a pending order.
 func OrderCreatedHandler(pool *pgxpool.Pool, c *Client) outbox.Handler {
 	return func(ctx context.Context, e outbox.Event) error {
 		o, err := order.Get(ctx, pool, e.AggregateID)
 		if err != nil {
 			return err
 		}
-		if o.Status != order.Pending {
+		if o.PaymentID != nil || o.Status != order.Pending && o.Status != order.Paid {
 			return nil
 		}
 		// Provider call outside any tx; the idempotency key makes a retry after a crash safe.
@@ -46,8 +47,8 @@ func RefundRequestedHandler(pool *pgxpool.Pool, c *Client) outbox.Handler {
 			return nil
 		}
 		if o.PaymentID == nil {
-			slog.ErrorContext(ctx, "refund requested but order has no payment_id", "order_id", o.ID)
-			return nil
+			// Retry, then dead-letter so outbox_dead_total alerts; never mark a stuck refund processed.
+			return errors.New("refunding order has no payment_id")
 		}
 		if err := c.Refund(ctx, o.ID, *o.PaymentID); err != nil {
 			if e.Final {

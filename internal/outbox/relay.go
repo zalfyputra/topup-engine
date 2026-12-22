@@ -48,7 +48,7 @@ func NewRelay(pool *pgxpool.Pool, cfg Config, handlers map[string]Handler) *Rela
 
 // Run ticks until ctx is done, polling only when the last batch was not full.
 // A cancel lets the in-flight batch finish (each handler is still bounded by
-// Lease), then Run returns ctx.Err().
+// handlerTimeout), then Run returns ctx.Err().
 func (r *Relay) Run(ctx context.Context) error {
 	for {
 		n, err := r.Tick(context.WithoutCancel(ctx))
@@ -68,7 +68,7 @@ func (r *Relay) Run(ctx context.Context) error {
 }
 
 // Tick claims one batch (the claim commits on its own, leasing the rows),
-// then handles and finalizes each event. Returns the number handled.
+// then renews each event's lease, handles and finalizes it. Returns the number handled.
 func (r *Relay) Tick(ctx context.Context) (int, error) {
 	rows, _ := r.pool.Query(ctx, `
 		UPDATE outbox SET locked_until = now() + $1::bigint * interval '1 microsecond', attempts = attempts + 1
@@ -91,9 +91,22 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for i, e := range events {
-		// On shutdown leave the rest to wait out their lease rather than fail them.
+		// Only when Tick is called directly with a cancellable ctx (tests); Run passes
+		// a non-cancellable one so the batch finishes. Leave the rest to wait out their lease.
 		if ctx.Err() != nil {
 			return i, ctx.Err()
+		}
+		// The claim leased the whole batch at once; renew so earlier slow events can't
+		// let this one's lease expire and another relay run it concurrently.
+		tag, err := r.pool.Exec(ctx, `UPDATE outbox SET locked_until = now() + $3::bigint * interval '1 microsecond'
+			WHERE id = $1 AND attempts = $2 AND processed_at IS NULL AND dead_at IS NULL`,
+			e.ID, e.Attempts, r.cfg.Lease.Microseconds())
+		if err != nil {
+			return i, err
+		}
+		if tag.RowsAffected() == 0 {
+			slog.WarnContext(ctx, "outbox lease lost, skipping", "type", e.Type, "id", e.ID, "attempts", e.Attempts)
+			continue
 		}
 		if err := r.dispatch(ctx, e); err != nil {
 			return i, err
@@ -118,7 +131,9 @@ func (r *Relay) dispatch(ctx context.Context, e Event) error {
 		span.SetStatus(codes.Error, herr.Error())
 	}
 	if herr != nil && ctx.Err() != nil {
-		return ctx.Err() // shutdown, not a handler failure: keep the attempt unrecorded
+		// Shutdown, not a handler failure: keep the attempt unrecorded. Only reachable
+		// when Tick is called directly with a cancellable ctx (tests), not from Run.
+		return ctx.Err()
 	}
 	// Record the outcome even if ctx was cancelled after the handler succeeded, to avoid a needless redelivery.
 	fctx := context.WithoutCancel(ctx)
@@ -144,6 +159,10 @@ func (r *Relay) dispatch(ctx context.Context, e Event) error {
 	return err
 }
 
+// handlerTimeout is shorter than the lease just renewed, leaving time to
+// finalize before another relay could reclaim the event.
+func (r *Relay) handlerTimeout() time.Duration { return r.cfg.Lease * 5 / 6 }
+
 // handle runs the handler within its lease and turns a panic into an error,
 // so a poison event dead-letters instead of crashing every replica.
 func (r *Relay) handle(ctx context.Context, e Event) (herr error) {
@@ -157,7 +176,7 @@ func (r *Relay) handle(ctx context.Context, e Event) (herr error) {
 			herr = fmt.Errorf("panic: %v", p)
 		}
 	}()
-	hctx, cancel := context.WithTimeout(ctx, r.cfg.Lease)
+	hctx, cancel := context.WithTimeout(ctx, r.handlerTimeout())
 	defer cancel()
 	return h(hctx, e)
 }

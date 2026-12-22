@@ -117,7 +117,7 @@ func TestOrderCreatedFinalAttemptFails(t *testing.T) {
 func TestOrderCreatedNotPendingIsNoop(t *testing.T) {
 	pool := dbtest.New(t)
 	o := newOrder(t, pool)
-	if err := order.Transition(context.Background(), pool, o.ID, order.Pending, order.Paid); err != nil {
+	if err := order.Transition(context.Background(), pool, o.ID, order.Pending, order.PaymentFailed); err != nil {
 		t.Fatal(err)
 	}
 	s := &stub{status: 500}
@@ -206,7 +206,7 @@ func TestCreatePaymentEmptyPaymentIDErrors(t *testing.T) {
 	}
 }
 
-func TestRefundRequestedNoPaymentIDIsNoop(t *testing.T) {
+func TestRefundRequestedNoPaymentIDErrors(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	o := newOrder(t, pool)
@@ -216,13 +216,83 @@ func TestRefundRequestedNoPaymentIDIsNoop(t *testing.T) {
 		}
 	}
 	s := &stub{status: 200, body: `{}`}
-	if err := RefundRequestedHandler(pool, newClient(t, s))(ctx, event(o.ID, false)); err != nil {
-		t.Fatal(err)
+	// An error makes the relay retry, then dead-letter (outbox_dead_total) instead of marking it processed.
+	if err := RefundRequestedHandler(pool, newClient(t, s))(ctx, event(o.ID, false)); err == nil {
+		t.Fatal("want error")
 	}
 	if len(s.keys) != 0 {
 		t.Fatalf("processor called: %v", s.keys)
 	}
 	if st := getOrder(t, pool, o.ID).Status; st != order.Refunding {
 		t.Fatalf("status %s", st)
+	}
+}
+
+// failSetPayment makes every payment_id write fail until the returned func is called.
+func failSetPayment(t *testing.T, pool *pgxpool.Pool) func() {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION fail_set_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'injected SetPayment failure'; END $$;
+		CREATE TRIGGER fail_set_payment BEFORE UPDATE OF payment_id ON orders
+		FOR EACH ROW EXECUTE FUNCTION fail_set_payment();`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if _, err := pool.Exec(ctx, `DROP TRIGGER fail_set_payment ON orders`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSetPaymentFailedThenWebhookStoresPaymentID(t *testing.T) {
+	pool := dbtest.New(t)
+	o := newOrder(t, pool)
+	s := &stub{status: 201, body: `{"payment_id":"pay_1","checkout_url":"http://p/checkout/pay_1"}`}
+	restore := failSetPayment(t, pool)
+	if err := OrderCreatedHandler(pool, newClient(t, s))(context.Background(), event(o.ID, false)); err == nil {
+		t.Fatal("want SetPayment error")
+	}
+	restore()
+	if rec := send(t, newHook(pool), testSecret, testNow, "evt_1", "payment.succeeded", o.ID); rec.Code != http.StatusOK {
+		t.Fatalf("webhook code %d", rec.Code)
+	}
+	got := getOrder(t, pool, o.ID)
+	if got.Status != order.Paid || got.PaymentID == nil || *got.PaymentID != "pay_1" {
+		t.Fatalf("order %+v", got)
+	}
+}
+
+func TestOrderCreatedRedeliveryOnPaidOrderSetsPayment(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	o := newOrder(t, pool)
+	s := &stub{status: 201, body: `{"payment_id":"pay_1","checkout_url":"http://p/checkout/pay_1"}`}
+	h := OrderCreatedHandler(pool, newClient(t, s))
+	restore := failSetPayment(t, pool)
+	if err := h(ctx, event(o.ID, false)); err == nil {
+		t.Fatal("want SetPayment error")
+	}
+	restore()
+	// The webhook moved the order without a payment ID (e.g. an older processor payload).
+	if err := order.Transition(ctx, pool, o.ID, order.Pending, order.Paid); err != nil {
+		t.Fatal(err)
+	}
+	if err := h(ctx, event(o.ID, false)); err != nil {
+		t.Fatal(err)
+	}
+	got := getOrder(t, pool, o.ID)
+	if got.Status != order.Paid || got.PaymentID == nil || *got.PaymentID != "pay_1" {
+		t.Fatalf("order %+v", got)
+	}
+	// Same idempotency key both times: the processor returns the first payment, no second one.
+	key := "order:" + o.ID + ":payment"
+	if len(s.keys) != 2 || s.keys[0] != key || s.keys[1] != key {
+		t.Fatalf("keys %v", s.keys)
+	}
+	// A further redelivery is a no-op.
+	if err := h(ctx, event(o.ID, false)); err != nil || len(s.keys) != 2 {
+		t.Fatalf("err=%v keys=%v", err, s.keys)
 	}
 }
