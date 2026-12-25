@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zalfyputra/outpost/internal/fakes"
+	"github.com/zalfyputra/topup-engine/internal/fakes"
 )
 
 type config struct {

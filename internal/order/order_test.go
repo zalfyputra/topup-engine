@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
-	"github.com/zalfyputra/outpost/internal/telemetry"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/telemetry"
 )
 
 func TestCreateCopiesPriceFromProduct(t *testing.T) {

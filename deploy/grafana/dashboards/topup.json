@@ -1,6 +1,6 @@
 {
-  "uid": "outpost-topup",
-  "title": "Outpost top-up",
+  "uid": "topup-engine",
+  "title": "Topup Engine",
   "schemaVersion": 41,
   "version": 1,
   "time": {
@@ -9,7 +9,7 @@
   },
   "refresh": "10s",
   "tags": [
-    "outpost"
+    "topup-engine"
   ],
   "panels": [
     {

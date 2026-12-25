@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zalfyputra/outpost/internal/db"
-	"github.com/zalfyputra/outpost/internal/egress"
-	"github.com/zalfyputra/outpost/internal/fulfillment"
-	"github.com/zalfyputra/outpost/internal/outbox"
-	"github.com/zalfyputra/outpost/internal/payment"
-	"github.com/zalfyputra/outpost/internal/supplier"
-	"github.com/zalfyputra/outpost/internal/telemetry"
+	"github.com/zalfyputra/topup-engine/internal/db"
+	"github.com/zalfyputra/topup-engine/internal/egress"
+	"github.com/zalfyputra/topup-engine/internal/fulfillment"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/payment"
+	"github.com/zalfyputra/topup-engine/internal/supplier"
+	"github.com/zalfyputra/topup-engine/internal/telemetry"
 )
 
 func main() {

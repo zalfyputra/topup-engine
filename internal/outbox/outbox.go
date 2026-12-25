@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const scopeName = "github.com/zalfyputra/outpost/internal/outbox"
+const scopeName = "github.com/zalfyputra/topup-engine/internal/outbox"
 
 type Event struct {
 	ID          int64

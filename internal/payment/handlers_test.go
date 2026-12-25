@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
-	"github.com/zalfyputra/outpost/internal/egress"
-	"github.com/zalfyputra/outpost/internal/order"
-	"github.com/zalfyputra/outpost/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/egress"
+	"github.com/zalfyputra/topup-engine/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
 )
 
 // stub is a fake processor that answers every request with status/body and

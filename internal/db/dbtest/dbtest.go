@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/db"
+	"github.com/zalfyputra/topup-engine/internal/db"
 )
 
 const defaultURL = "postgres://topup:topup@localhost:5432/postgres?sslmode=disable"

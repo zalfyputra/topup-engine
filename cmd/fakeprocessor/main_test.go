@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zalfyputra/outpost/internal/fakes"
+	"github.com/zalfyputra/topup-engine/internal/fakes"
 )
 
 type delivery struct {

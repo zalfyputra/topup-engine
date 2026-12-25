@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
-	"github.com/zalfyputra/outpost/internal/fakes"
-	"github.com/zalfyputra/outpost/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/fakes"
+	"github.com/zalfyputra/topup-engine/internal/order"
 )
 
 var (

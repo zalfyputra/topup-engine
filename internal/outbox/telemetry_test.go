@@ -13,9 +13,9 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
-	"github.com/zalfyputra/outpost/internal/outbox"
-	"github.com/zalfyputra/outpost/internal/telemetry"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/telemetry"
 )
 
 func setupTelemetry(t *testing.T) http.Handler {

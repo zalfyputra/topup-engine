@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
 )
 
 func insertOrder(t *testing.T, pool *pgxpool.Pool, status string) string {

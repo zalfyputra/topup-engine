@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/order"
-	"github.com/zalfyputra/outpost/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
 )
 
 // OrderCreatedHandler opens a payment for a pending order, or for a paid order

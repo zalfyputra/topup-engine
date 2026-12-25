@@ -9,8 +9,8 @@ import (
 	"regexp"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/idempotency"
-	"github.com/zalfyputra/outpost/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/idempotency"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
 )
 
 var playerIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)

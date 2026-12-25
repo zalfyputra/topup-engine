@@ -10,7 +10,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/zalfyputra/outpost/internal/egress"
+	"github.com/zalfyputra/topup-engine/internal/egress"
 )
 
 // ErrPermanent marks a 4xx (other than 429) answer: retrying will not help.

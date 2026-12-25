@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/order"
-	"github.com/zalfyputra/outpost/internal/outbox"
-	"github.com/zalfyputra/outpost/internal/supplier"
+	"github.com/zalfyputra/topup-engine/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/supplier"
 )
 
 // PaidHandler moves a paid order to fulfilling, issues its voucher and

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zalfyputra/outpost/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
 )
 
 func TestRelayConfigDefaults(t *testing.T) {

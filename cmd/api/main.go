@@ -14,10 +14,10 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/metric/noop"
 
-	"github.com/zalfyputra/outpost/internal/db"
-	"github.com/zalfyputra/outpost/internal/order"
-	"github.com/zalfyputra/outpost/internal/payment"
-	"github.com/zalfyputra/outpost/internal/telemetry"
+	"github.com/zalfyputra/topup-engine/internal/db"
+	"github.com/zalfyputra/topup-engine/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/payment"
+	"github.com/zalfyputra/topup-engine/internal/telemetry"
 )
 
 func main() {

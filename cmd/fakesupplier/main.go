@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zalfyputra/outpost/internal/fakes"
+	"github.com/zalfyputra/topup-engine/internal/fakes"
 )
 
 type config struct {

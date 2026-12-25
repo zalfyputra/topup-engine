@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
-	"github.com/zalfyputra/outpost/internal/outbox"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/outbox"
 )
 
 const aggID = "00000000-0000-0000-0000-000000000001"

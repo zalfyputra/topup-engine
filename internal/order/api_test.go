@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
 )
 
 const validBody = `{"product_id":"starlight-60-gems","player_id":"p1"}`

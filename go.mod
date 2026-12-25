@@ -1,4 +1,4 @@
-module github.com/zalfyputra/outpost
+module github.com/zalfyputra/topup-engine
 
 go 1.27.3
 

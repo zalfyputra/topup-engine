@@ -1,6 +1,6 @@
-# Outpost
+# Topup Engine
 
-Outpost is a Go backend for a game-voucher top-up shop. A player orders a voucher, pays through a payment processor, and receives a code from a voucher supplier. It is built to survive real-world failures: duplicate requests, duplicate or out-of-order webhooks, crashes mid-flow and flaky providers. The API writes the order, its idempotency record and an outbox event in one Postgres transaction. Worker processes drive each order through its state machine by calling the providers through an egress gateway with timeouts, retries, a circuit breaker, a rate limit and redacted logs. Every step is traced and measured with OpenTelemetry and shown in Grafana. The processor and supplier here are local fakes with fault injection; the catalog holds fictional games only.
+Topup Engine is a Go backend for a game-voucher top-up shop. A player orders a voucher, pays through a payment processor, and receives a code from a voucher supplier. It is built to survive real-world failures: duplicate requests, duplicate or out-of-order webhooks, crashes mid-flow and flaky providers. The API writes the order, its idempotency record and an outbox event in one Postgres transaction. Worker processes drive each order through its state machine by calling the providers through an egress gateway with timeouts, retries, a circuit breaker, a rate limit and redacted logs. Every step is traced and measured with OpenTelemetry and shown in Grafana. The processor and supplier here are local fakes with fault injection; the catalog holds fictional games only.
 
 ## Architecture
 
@@ -101,7 +101,7 @@ The supplier's `OUT_OF_STOCK_SKUS` env var (comma-separated product IDs) makes t
 
 ## Observability
 
-- Grafana: http://localhost:3001 (anonymous admin, no login). Dashboard: http://localhost:3001/d/outpost-topup
+- Grafana: http://localhost:3001 (anonymous admin, no login). Dashboard: http://localhost:3001/d/topup-engine
 - Traces in Tempo, logs in Loki and metrics in Prometheus, all through Grafana's Explore. Log lines carry the trace ID.
 - Prometheus: http://localhost:9090
 

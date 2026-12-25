@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/fakes"
-	"github.com/zalfyputra/outpost/internal/order"
+	"github.com/zalfyputra/topup-engine/internal/fakes"
+	"github.com/zalfyputra/topup-engine/internal/order"
 )
 
 const (

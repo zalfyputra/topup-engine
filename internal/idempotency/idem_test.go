@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zalfyputra/outpost/internal/db/dbtest"
+	"github.com/zalfyputra/topup-engine/internal/db/dbtest"
 )
 
 // doTx runs Do in its own transaction and commits unless Do errors.

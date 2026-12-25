@@ -69,7 +69,7 @@ type Client struct {
 func New(cfg Config, logger *slog.Logger) *Client {
 	// Instruments come from the global provider at construction, so a
 	// telemetry.Setup that runs earlier is honoured.
-	meter := otel.Meter("github.com/zalfyputra/outpost/internal/egress")
+	meter := otel.Meter("github.com/zalfyputra/topup-engine/internal/egress")
 	requests, _ := meter.Int64Counter("egress_requests_total")
 	duration, _ := meter.Float64Histogram("egress_request_duration_seconds", metric.WithUnit("s"))
 	circuit, _ := meter.Int64Gauge("egress_circuit_state", metric.WithDescription("0 closed, 1 half-open, 2 open"))

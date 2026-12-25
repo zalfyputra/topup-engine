@@ -16,7 +16,7 @@ import (
 )
 
 // meter is looked up per call so instruments bind to the provider installed by telemetry.Setup.
-func meter() metric.Meter { return otel.Meter("github.com/zalfyputra/outpost/internal/order") }
+func meter() metric.Meter { return otel.Meter("github.com/zalfyputra/topup-engine/internal/order") }
 
 type Status string
 

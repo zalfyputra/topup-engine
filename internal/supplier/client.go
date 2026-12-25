@@ -10,7 +10,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/zalfyputra/outpost/internal/egress"
+	"github.com/zalfyputra/topup-engine/internal/egress"
 )
 
 var (

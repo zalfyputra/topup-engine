@@ -18,7 +18,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/zalfyputra/outpost/internal/telemetry"
+	"github.com/zalfyputra/topup-engine/internal/telemetry"
 )
 
 func testConfig() Config {
